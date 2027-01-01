@@ -1,4 +1,4 @@
-# ⋮⋮ ARCH // HYPRLAND RICE — Cyberpunk + Nothing OS Dotfiles
+# ⋮⋮ ARCH // HYPRLAND RICE
 
 > **A complete, living Arch Linux + Hyprland 0.57 (Lua) + Quickshell desktop workstation** — featuring a real-time wallpaper color-extraction engine, custom Qt6/QML TopBar & Sidebar, live Spotify lyrics + 16-bar audio spectrum, Nothing OS typewriter lockscreen, 20%/80% battery health reflexes, frosted-glass LazyVim Neovim, and a built-in YouTube/creator recording studio.
 

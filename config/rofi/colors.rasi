@@ -1,0 +1,12 @@
+/* Auto-generated dynamic wallpaper colors */
+* {
+    bg:          rgba(20, 16, 13, 0.90);
+    bg-card:     rgba(29, 23, 19, 0.92);
+    surface:     rgba(42, 33, 28, 0.95);
+    border-col:  #f5965d;
+    border-dim:  #453830;
+    nothing-red: #0ef5dd;
+    cyan:        #f5965d;
+    fg:          #f5e9e1;
+    fg-dim:      #ad9a8e;
+}

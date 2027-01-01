@@ -1,0 +1,23 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = false
+format = """
+[󰣇 ](bold #7dcfff)$directory$git_branch$git_status$character"""
+
+[directory]
+style = "bold #7aa2f7"
+truncation_length = 2
+truncate_to_repo = true
+
+[git_branch]
+symbol = " "
+style = "bold #bb9af7"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "bold #e0af68"
+format = "[$all_status$ahead_behind]($style) "
+
+[character]
+success_symbol = "[❯](bold #9ece6a) "
+error_symbol = "[❯](bold #f7768e) "

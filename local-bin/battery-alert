@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE="${1:-none}"
+MODE="${2:-sound}"
+LUA_FILE="$HOME/.config/hypr/modules/battery_alert_state.lua"
+SOUND_DIR="$HOME/.local/share/sounds"
+
+mkdir -p "$(dirname "$LUA_FILE")"
+
+# Read previous state to avoid redundant hyprctl reloads
+PREV="none"
+if [[ -f "$LUA_FILE" ]]; then
+  PREV=$(grep -oE '"(low|high|none)"' "$LUA_FILE" | tr -d '"' | head -n1 || echo "none")
+fi
+
+if [[ "$STATE" != "$PREV" ]]; then
+  printf 'return { state = "%s" }\n' "$STATE" > "$LUA_FILE"
+  hyprctl reload >/dev/null 2>&1 || true
+fi
+
+# Play subtle cyberpunk synth chime when entering low or high (unless silent/DND/muted)
+if [[ "$MODE" != "silent" ]]; then
+  if [[ "$STATE" == "low" && -f "$SOUND_DIR/cyber-low.wav" ]]; then
+    nohup pw-play --volume 0.55 "$SOUND_DIR/cyber-low.wav" >/dev/null 2>&1 &
+  elif [[ "$STATE" == "high" && -f "$SOUND_DIR/cyber-full.wav" ]]; then
+    nohup pw-play --volume 0.50 "$SOUND_DIR/cyber-full.wav" >/dev/null 2>&1 &
+  fi
+fi

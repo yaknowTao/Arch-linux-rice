@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# webcam-pip: Toggle a floating, mirrored, low-latency Picture-in-Picture webcam window (mpv)
+set -u
+
+STATE_DIR="$HOME/.cache/webcam-pip"
+PID_FILE="$STATE_DIR/mpv.pid"
+mkdir -p "$STATE_DIR"
+
+is_running() {
+    [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+find_camera() {
+    # Allow explicit override via WEBCAM_DEV=/dev/videoX
+    if [ -n "${WEBCAM_DEV:-}" ] && [ -e "$WEBCAM_DEV" ]; then
+        echo "$WEBCAM_DEV"
+        return 0
+    fi
+    # Pick the first V4L2 video capture device (skips metadata nodes like /dev/video1)
+    for dev in /dev/video*; do
+        [ -e "$dev" ] || continue
+        if v4l2-ctl --device="$dev" --all 2>/dev/null | grep -q "Video Capture"; then
+            echo "$dev"
+            return 0
+        fi
+    done
+    echo "/dev/video0"
+}
+
+start_cam() {
+    if is_running; then
+        echo "ON"
+        return 0
+    fi
+
+    local dev
+    dev="$(find_camera)"
+    if [ ! -e "$dev" ]; then
+        notify-send -a "WEBCAM PIP" "NO CAMERA FOUND" "Could not find any /dev/video* device" 2>/dev/null || true
+        echo "ERROR:No camera found"
+        return 1
+    fi
+
+    nohup mpv "av://v4l2:${dev}" \
+        --profile=low-latency \
+        --untimed \
+        --no-audio \
+        --no-osc \
+        --no-osd-bar \
+        --no-border \
+        --no-terminal \
+        --keepaspect=yes \
+        --demuxer-lavf-format=video4linux2 \
+        --demuxer-lavf-o=video_size=1280x720,input_format=mjpeg,framerate=30 \
+        --vf=hflip \
+        --wayland-app-id=webcam-pip \
+        --title="Webcam PiP" \
+        >/tmp/webcam-pip.log 2>&1 </dev/null &
+
+    local pid=$!
+    echo "$pid" > "$PID_FILE"
+    sleep 0.25
+    if kill -0 "$pid" 2>/dev/null; then
+        echo "ON"
+    else
+        rm -f "$PID_FILE"
+        echo "ERROR:$(tail -n 2 /tmp/webcam-pip.log | tr '\n' ' ')"
+        return 1
+    fi
+}
+
+stop_cam() {
+    if is_running; then
+        local pid
+        pid="$(cat "$PID_FILE")"
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.05
+        done
+    fi
+    rm -f "$PID_FILE"
+    echo "OFF"
+}
+
+case "${1:-toggle}" in
+    toggle)
+        if is_running; then
+            stop_cam
+        else
+            start_cam
+        fi
+        ;;
+    start)
+        start_cam
+        ;;
+    stop)
+        stop_cam
+        ;;
+    status)
+        if is_running; then
+            echo "ON"
+        else
+            rm -f "$PID_FILE"
+            echo "OFF"
+        fi
+        ;;
+    *)
+        echo "Usage: webcam-pip {toggle|start|stop|status}" >&2
+        exit 1
+        ;;
+esac

@@ -1,0 +1,13 @@
+/* ── Rofi Config: Cyberpunk + Nothing OS ── */
+
+configuration {
+    modi: "drun,run";
+    show-icons: true;
+    icon-theme: "Papirus-Dark";
+    display-drun: "⋮⋮ APPS";
+    display-run: "⋮⋮ CMD";
+    drun-display-format: "{name}";
+    font: "Geist Pixel 11";
+}
+
+@theme "~/.config/rofi/theme.rasi"

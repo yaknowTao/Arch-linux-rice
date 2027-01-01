@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+case "${1:-bat}" in
+  bat)
+    BAT=$(cat /sys/class/power_supply/BAT1/capacity 2>/dev/null || echo 100)
+    ST=$(cat /sys/class/power_supply/BAT1/status 2>/dev/null)
+    ICON="󰁹"
+    [ "$ST" = "Charging" ] && ICON="󰂄"
+    WIFI=$(nmcli -t -f ACTIVE,SSID dev wifi 2>/dev/null | awk -F: '$1=="yes"{print $2; exit}')
+    [ -z "$WIFI" ] && WIFI="OFFLINE"
+    [ "$WIFI" = "--" ] && WIFI="WI-FI"
+    if [ "${#WIFI}" -gt 9 ]; then WIFI="${WIFI:0:8}…"; fi
+    echo "${ICON} ${BAT}%  •  󰤨 ${WIFI}"
+    ;;
+  sys)
+    MEM=$(free -m | awk '/Mem:/{printf "%d%%", ($3*100)/$2}')
+    TEMP=""
+    for h in /sys/class/hwmon/hwmon*; do
+      if [ "$(cat "$h/name" 2>/dev/null)" = "coretemp" ]; then
+        TEMP="$(( $(cat "$h/temp1_input" 2>/dev/null) / 1000 ))"
+        break
+      fi
+    done
+    echo "MEM ${MEM}  •  ${TEMP:-45}°C"
+    ;;
+esac

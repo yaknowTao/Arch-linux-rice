@@ -1,0 +1,32 @@
+# Auto-generated dynamic wallpaper palette
+[colors.primary]
+background = "#14100d"
+foreground = "#f5e9e1"
+
+[colors.cursor]
+text = "#14100d"
+cursor = "#f5965d"
+
+[colors.selection]
+text = "#f5e9e1"
+background = "#3b2f28"
+
+[colors.normal]
+black   = "#14100d"
+red     = "#0ef5dd"
+green   = "#9ece6a"
+yellow  = "#f5b041"
+blue    = "#f5965d"
+magenta = "#c163eb"
+cyan    = "#ffda73"
+white   = "#ad9a8e"
+
+[colors.bright]
+black   = "#453830"
+red     = "#0ef5dd"
+green   = "#9ece6a"
+yellow  = "#f5b041"
+blue    = "#f5965d"
+magenta = "#c163eb"
+cyan    = "#ffda73"
+white   = "#f5e9e1"

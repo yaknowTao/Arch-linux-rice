@@ -1,0 +1,111 @@
+-----------------------
+---- LOOK AND FEEL ----
+-----------------------
+
+-- Load dynamic wallpaper border colors (clear cache so hyprctl reload always picks up changes)
+package.loaded["modules.theme_colors"] = nil
+local ok, tc = pcall(require, "modules.theme_colors")
+if not ok or type(tc) ~= "table" then
+    tc = {
+        active_1 = "rgba(0,240,255,0.92)",
+        active_2 = "rgba(255,42,85,0.85)",
+        inactive = "rgba(42,46,60,0.65)",
+    }
+end
+
+-- Load Battery Saver (ECO) state
+package.loaded["modules.eco_state"] = nil
+local ok_eco, eco_tbl = pcall(require, "modules.eco_state")
+local is_eco = ok_eco and type(eco_tbl) == "table" and eco_tbl.eco == true
+
+-- Load Battery Threshold Alert state (<=20% low / >=80% high border override)
+package.loaded["modules.battery_alert_state"] = nil
+local ok_bat, bat_tbl = pcall(require, "modules.battery_alert_state")
+local bat_state = (ok_bat and type(bat_tbl) == "table" and bat_tbl.state) or "none"
+
+local active_border_colors = { tc.active_1, tc.active_2 }
+local active_border_size = 2
+if bat_state == "low" then
+    active_border_colors = { "rgba(255,42,85,1.0)", "rgba(255,95,40,0.95)" }
+    active_border_size = 3
+elseif bat_state == "high" then
+    active_border_colors = { "rgba(0,255,170,1.0)", "rgba(0,240,255,0.95)" }
+    active_border_size = 3
+end
+
+-- Refer to https://wiki.hypr.land/Configuring/Basics/Variables/
+hl.config({
+    general = {
+        gaps_in  = 5,
+        gaps_out = 10,
+
+        border_size = active_border_size,
+
+        col = {
+            active_border   = { colors = active_border_colors, angle = 45 },
+            inactive_border = tc.inactive,
+        },
+
+        -- Set to true to enable resizing windows by clicking and dragging on borders and gaps
+        resize_on_border = true,
+
+        -- Please see https://wiki.hypr.land/Configuring/Advanced-and-Cool/Tearing/ before you turn this on
+        allow_tearing = false,
+
+    },
+
+    decoration = {
+        rounding       = is_eco and 4 or 10,
+        rounding_power = 2,
+
+        -- Translucent frosted-glass windows (opaque direct-scanout in ECO mode!)
+        active_opacity   = is_eco and 1.0 or 0.88,
+        inactive_opacity = is_eco and 1.0 or 0.78,
+
+        shadow = {
+            enabled      = not is_eco,
+            range        = 14,
+            render_power = 3,
+            color        = 0xaa080a10,
+        },
+
+        blur = {
+            enabled   = not is_eco,
+            size      = 8,
+            passes    = 3,
+            vibrancy  = 0.25,
+        },
+    },
+
+    animations = {
+        enabled = not is_eco,
+    },
+})
+
+-- Default curves and animations, see https://wiki.hypr.land/Configuring/Advanced-and-Cool/Animations/
+hl.curve("easeOutQuint",   { type = "bezier", points = { {0.23, 1},    {0.32, 1}    } })
+hl.curve("easeInOutCubic", { type = "bezier", points = { {0.65, 0.05}, {0.36, 1}    } })
+hl.curve("linear",         { type = "bezier", points = { {0, 0},       {1, 1}       } })
+hl.curve("almostLinear",   { type = "bezier", points = { {0.5, 0.5},   {0.75, 1}    } })
+hl.curve("quick",          { type = "bezier", points = { {0.15, 0},    {0.1, 1}     } })
+
+-- Default springs
+hl.curve("easy",           { type = "spring", mass = 1, stiffness = 71.2633, dampening = 15.8273644 })
+
+hl.animation({ leaf = "global",        enabled = true,  speed = 10,   bezier = "default" })
+hl.animation({ leaf = "border",        enabled = true,  speed = 5.39, bezier = "easeOutQuint" })
+hl.animation({ leaf = "windows",       enabled = true,  speed = 4.79, spring = "easy" })
+hl.animation({ leaf = "windowsIn",     enabled = true,  speed = 4.1,  spring = "easy",         style = "popin 87%" })
+hl.animation({ leaf = "windowsOut",    enabled = true,  speed = 1.49, bezier = "linear",       style = "popin 87%" })
+hl.animation({ leaf = "fadeIn",        enabled = true,  speed = 1.73, bezier = "almostLinear" })
+hl.animation({ leaf = "fadeOut",       enabled = true,  speed = 1.46, bezier = "almostLinear" })
+hl.animation({ leaf = "fade",          enabled = true,  speed = 3.03, bezier = "quick" })
+hl.animation({ leaf = "layers",        enabled = true,  speed = 3.81, bezier = "easeOutQuint" })
+hl.animation({ leaf = "layersIn",      enabled = true,  speed = 4,    bezier = "easeOutQuint", style = "fade" })
+hl.animation({ leaf = "layersOut",     enabled = true,  speed = 1.5,  bezier = "linear",       style = "fade" })
+hl.animation({ leaf = "fadeLayersIn",  enabled = true,  speed = 1.79, bezier = "almostLinear" })
+hl.animation({ leaf = "fadeLayersOut", enabled = true,  speed = 1.39, bezier = "almostLinear" })
+hl.animation({ leaf = "workspaces",    enabled = true,  speed = 1.94, bezier = "almostLinear", style = "fade" })
+hl.animation({ leaf = "workspacesIn",  enabled = true,  speed = 1.21, bezier = "almostLinear", style = "fade" })
+hl.animation({ leaf = "workspacesOut", enabled = true,  speed = 1.94, bezier = "almostLinear", style = "fade" })
+hl.animation({ leaf = "zoomFactor",    enabled = true,  speed = 7,    bezier = "quick" })

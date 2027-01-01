@@ -1,0 +1,535 @@
+#!/usr/bin/env python3
+"""
+sticky-notes: Floating, draggable, multi-color sticky notes for Hyprland (PyQt6 / Wayland).
+Usage:
+  sticky-notes new [color]   # Spawn a new floating sticky note
+  sticky-notes open <id>     # Open a specific saved note by ID
+  sticky-notes restore       # Re-open all saved notes (or create one if none exist)
+"""
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QTimer, QPoint
+from PyQt6.QtGui import QFont, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QSizeGrip,
+    QVBoxLayout,
+    QWidget,
+)
+
+DATA_DIR = Path.home() / ".local" / "share" / "sticky-notes"
+DATA_FILE = DATA_DIR / "notes.json"
+LOCK_FILE = DATA_DIR / "notes.lock"
+PID_DIR = Path.home() / ".cache" / "sticky-notes"
+
+# Palette: (key, bg, header_bg, fg, placeholder, dot_color, border)
+THEMES = [
+    ("yellow",   "#fef08a", "#fde047", "#1e1b18", "#78716c", "#facc15", "#eab308"),
+    ("pink",     "#fbcfe8", "#f9a8d4", "#1f1219", "#83546b", "#f472b6", "#ec4899"),
+    ("mint",     "#bbf7d0", "#86efac", "#102116", "#4b755a", "#4ade80", "#22c55e"),
+    ("sky",      "#bae6fd", "#7dd3fc", "#0c1d2b", "#496d89", "#38bdf8", "#0ea5e9"),
+    ("lavender", "#ddd6fe", "#c4b5fd", "#1c132b", "#6b5a8e", "#a78bfa", "#8b5cf6"),
+    ("peach",    "#fed7aa", "#fdba74", "#26170c", "#8c6142", "#fb923c", "#f97316"),
+    ("dark",     "#161925", "#1f2436", "#eef2ff", "#6b7394", "#333b56", "#3b4466"),
+]
+THEME_MAP = {t[0]: t for t in THEMES}
+THEME_ORDER = [t[0] for t in THEMES]
+
+
+def _with_store(fn):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with open(LOCK_FILE, "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            if DATA_FILE.exists():
+                try:
+                    data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {"notes": {}, "last_color_idx": -1}
+            else:
+                data = {"notes": {}, "last_color_idx": -1}
+            if "notes" not in data or not isinstance(data["notes"], dict):
+                data["notes"] = {}
+            res, dirty = fn(data)
+            if dirty:
+                tmp = DATA_FILE.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(DATA_FILE)
+            return res
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
+def create_note(color=None):
+    def _op(data):
+        if color and color in THEME_MAP:
+            chosen = color
+        else:
+            idx = (int(data.get("last_color_idx", -1)) + 1) % len(THEME_ORDER)
+            data["last_color_idx"] = idx
+            chosen = THEME_ORDER[idx]
+        nid = uuid.uuid4().hex[:8]
+        note = {
+            "id": nid,
+            "color": chosen,
+            "text": "",
+            "width": 290,
+            "height": 270,
+            "font_size": 12,
+        }
+        data["notes"][nid] = note
+        return note, True
+
+    return _with_store(_op)
+
+
+def load_note(nid):
+    def _op(data):
+        return data["notes"].get(nid), False
+
+    return _with_store(_op)
+
+
+def save_note(note):
+    def _op(data):
+        data["notes"][note["id"]] = note
+        return None, True
+
+    _with_store(_op)
+
+
+def delete_note(nid):
+    def _op(data):
+        if nid in data["notes"]:
+            del data["notes"][nid]
+            return True, True
+        return False, False
+
+    return _with_store(_op)
+
+
+def list_note_ids():
+    def _op(data):
+        return list(data["notes"].keys()), False
+
+    return _with_store(_op)
+
+
+def is_note_running(nid):
+    pf = PID_DIR / f"{nid}.pid"
+    if not pf.exists():
+        return False
+    try:
+        pid = int(pf.read_text().strip())
+        os.kill(pid, 0)
+        return True
+    except Exception:
+        pf.unlink(missing_ok=True)
+        return False
+
+
+def write_pid(nid):
+    PID_DIR.mkdir(parents=True, exist_ok=True)
+    (PID_DIR / f"{nid}.pid").write_text(str(os.getpid()))
+
+
+def remove_pid(nid):
+    (PID_DIR / f"{nid}.pid").unlink(missing_ok=True)
+
+
+class HeaderBar(QWidget):
+    """Draggable top bar for moving the sticky note smoothly on Wayland/Hyprland."""
+
+    def __init__(self, parent_note):
+        super().__init__(parent_note)
+        self.parent_note = parent_note
+        self._drag_pos = None
+        self.setFixedHeight(32)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            wh = self.window().windowHandle()
+            if wh is not None and wh.startSystemMove():
+                event.accept()
+                return
+            self._drag_pos = event.globalPosition().toPoint() - self.window().frameGeometry().topLeft()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.window().move(event.globalPosition().toPoint() - self._drag_pos)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+
+class StickyNoteWindow(QWidget):
+    def __init__(self, note):
+        super().__init__()
+        self.note = note
+        self.pinned = False
+        self._confirming_delete = False
+
+        self.setWindowTitle(f"Sticky Note [{note['id']}]")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window
+        )
+        self.setMinimumSize(210, 170)
+        self.resize(int(note.get("width", 290)), int(note.get("height", 270)))
+
+        # Debounced autosave timer
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(250)
+        self._save_timer.timeout.connect(self._flush_save)
+
+        # Layout
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Header
+        self.header = HeaderBar(self)
+        self.header.setObjectName("header")
+        hl = QHBoxLayout(self.header)
+        hl.setContentsMargins(8, 0, 6, 0)
+        hl.setSpacing(5)
+
+        # New note button (+)
+        self.btn_new = QPushButton("+")
+        self.btn_new.setObjectName("hdrBtn")
+        self.btn_new.setToolTip("New sticky note")
+        self.btn_new.setFixedSize(22, 22)
+        self.btn_new.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_new.clicked.connect(self._spawn_new)
+        hl.addWidget(self.btn_new)
+
+        # Color picker dots
+        self.color_btns = {}
+        for key, _bg, _hbg, _fg, _ph, dot, _bdr in THEMES:
+            b = QPushButton("")
+            b.setObjectName(f"dot_{key}")
+            b.setFixedSize(13, 13)
+            b.setToolTip(key.capitalize())
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _chk=False, k=key: self.set_color(k))
+            self.color_btns[key] = b
+            hl.addWidget(b)
+
+        hl.addStretch(1)
+
+        # Pin across workspaces button
+        self.btn_pin = QPushButton("P")
+        self.btn_pin.setObjectName("hdrBtn")
+        self.btn_pin.setToolTip("Pin / Unpin across all workspaces")
+        self.btn_pin.setFixedSize(22, 22)
+        self.btn_pin.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_pin.clicked.connect(self._toggle_pin)
+        hl.addWidget(self.btn_pin)
+
+        # Delete / Close button
+        self.btn_del = QPushButton("×")
+        self.btn_del.setObjectName("hdrBtn")
+        self.btn_del.setToolTip("Delete note")
+        self.btn_del.setFixedSize(22, 22)
+        self.btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_del.clicked.connect(self._request_delete)
+        hl.addWidget(self.btn_del)
+
+        root.addWidget(self.header)
+
+        # Inline delete confirm bar (hidden by default)
+        self.confirm_bar = QWidget(self)
+        self.confirm_bar.setObjectName("confirmBar")
+        self.confirm_bar.setVisible(False)
+        cl = QHBoxLayout(self.confirm_bar)
+        cl.setContentsMargins(10, 4, 8, 4)
+        cl.setSpacing(6)
+        self.confirm_lbl = QLabel("Delete this note?")
+        cl.addWidget(self.confirm_lbl)
+        cl.addStretch(1)
+        btn_yes = QPushButton("Delete")
+        btn_yes.setObjectName("confirmYes")
+        btn_yes.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_yes.clicked.connect(self._confirm_delete)
+        btn_no = QPushButton("Keep")
+        btn_no.setObjectName("confirmNo")
+        btn_no.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_no.clicked.connect(lambda: self.confirm_bar.setVisible(False))
+        cl.addWidget(btn_yes)
+        cl.addWidget(btn_no)
+        root.addWidget(self.confirm_bar)
+
+        # Text editor
+        self.editor = QPlainTextEdit(self)
+        self.editor.setObjectName("editor")
+        self.editor.setPlaceholderText("Write a note...")
+        self.editor.setPlainText(note.get("text", ""))
+        self.editor.setFrameStyle(0)
+        self.editor.textChanged.connect(self._schedule_save)
+        root.addWidget(self.editor, 1)
+
+        # Subtle bottom bar with font zoom + resize grip
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(8, 0, 2, 2)
+        bottom.setSpacing(4)
+
+        self.btn_smaller = QPushButton("A-")
+        self.btn_smaller.setObjectName("miniBtn")
+        self.btn_smaller.setFixedSize(22, 18)
+        self.btn_smaller.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_smaller.clicked.connect(lambda: self._change_font(-1))
+
+        self.btn_larger = QPushButton("A+")
+        self.btn_larger.setObjectName("miniBtn")
+        self.btn_larger.setFixedSize(22, 18)
+        self.btn_larger.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_larger.clicked.connect(lambda: self._change_font(1))
+
+        bottom.addWidget(self.btn_smaller)
+        bottom.addWidget(self.btn_larger)
+        bottom.addStretch(1)
+        bottom.addWidget(QSizeGrip(self))
+        root.addLayout(bottom)
+
+        # Keyboard shortcuts for font size and new note
+        QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self._change_font(1))
+        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self._change_font(1))
+        QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self._change_font(-1))
+        QShortcut(QKeySequence("Ctrl+N"), self, activated=self._spawn_new)
+
+        self._apply_font()
+        self.set_color(note.get("color", "yellow"), save=False)
+
+    def _apply_font(self):
+        sz = max(8, min(32, int(self.note.get("font_size", 12))))
+        self.note["font_size"] = sz
+        f = QFont("Inter", sz)
+        f.setStyleHint(QFont.StyleHint.SansSerif)
+        self.editor.setFont(f)
+
+    def _change_font(self, delta):
+        self.note["font_size"] = max(8, min(32, int(self.note.get("font_size", 12)) + delta))
+        self._apply_font()
+        self._schedule_save()
+
+    def set_color(self, key, save=True):
+        if key not in THEME_MAP:
+            key = "yellow"
+        self.note["color"] = key
+        _k, bg, hbg, fg, ph, _dot, bdr = THEME_MAP[key]
+
+        dot_css = []
+        for dk, _dbg, _dhbg, _dfg, _dph, dcol, _dbdr in THEMES:
+            ring = f"2px solid {fg}" if dk == key else f"1px solid rgba(0,0,0,0.22)"
+            dot_css.append(
+                f"QPushButton#dot_{dk} {{ background: {dcol}; border: {ring}; border-radius: 6px; }}"
+            )
+
+        pin_bg = fg if self.pinned else "transparent"
+        pin_fg = bg if self.pinned else fg
+
+        self.setStyleSheet(
+            f"""
+            QWidget {{
+                background: {bg};
+                color: {fg};
+            }}
+            QWidget#header {{
+                background: {hbg};
+                border-bottom: 1px solid {bdr};
+            }}
+            QPushButton#hdrBtn {{
+                background: transparent;
+                color: {fg};
+                border: none;
+                border-radius: 5px;
+                font-weight: bold;
+                font-size: 13px;
+            }}
+            QPushButton#hdrBtn:hover {{
+                background: rgba(0, 0, 0, 0.12);
+            }}
+            QPushButton#miniBtn {{
+                background: transparent;
+                color: {ph};
+                border: none;
+                border-radius: 4px;
+                font-size: 10px;
+                font-weight: bold;
+            }}
+            QPushButton#miniBtn:hover {{
+                color: {fg};
+                background: rgba(0, 0, 0, 0.08);
+            }}
+            QPlainTextEdit#editor {{
+                background: {bg};
+                color: {fg};
+                padding: 8px 10px;
+                selection-background-color: {bdr};
+                selection-color: {fg};
+            }}
+            QWidget#confirmBar {{
+                background: rgba(0, 0, 0, 0.10);
+                border-bottom: 1px solid {bdr};
+            }}
+            QPushButton#confirmYes {{
+                background: #ef4444;
+                color: #ffffff;
+                border: none;
+                border-radius: 4px;
+                padding: 2px 8px;
+                font-size: 11px;
+                font-weight: bold;
+            }}
+            QPushButton#confirmNo {{
+                background: rgba(0, 0, 0, 0.12);
+                color: {fg};
+                border: none;
+                border-radius: 4px;
+                padding: 2px 8px;
+                font-size: 11px;
+            }}
+            """
+            + "\n".join(dot_css)
+        )
+        self.btn_pin.setStyleSheet(
+            f"QPushButton {{ background: {pin_bg}; color: {pin_fg}; border: none; border-radius: 5px; font-weight: bold; font-size: 10px; }}"
+            f"QPushButton:hover {{ background: rgba(0,0,0,0.16); }}"
+        )
+        if save:
+            self._schedule_save()
+
+    def _toggle_pin(self):
+        # Hyprland 0.57+ Lua dispatcher syntax for pinning/unpinning the active floating window
+        subprocess.run(
+            ["hyprctl", "dispatch", "hl.dsp.window.pin()"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        # Sync visual indicator with Hyprland's actual pinned state
+        try:
+            out = subprocess.check_output(
+                ["hyprctl", "activewindow", "-j"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            self.pinned = bool(json.loads(out).get("pinned", not self.pinned))
+        except Exception:
+            self.pinned = not self.pinned
+        self.set_color(self.note["color"], save=False)
+
+    def _spawn_new(self):
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "new"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def _request_delete(self):
+        if self.editor.toPlainText().strip() == "":
+            self._confirm_delete()
+        else:
+            self.confirm_bar.setVisible(not self.confirm_bar.isVisible())
+
+    def _confirm_delete(self):
+        self._save_timer.stop()
+        delete_note(self.note["id"])
+        remove_pid(self.note["id"])
+        self.close()
+
+    def _schedule_save(self):
+        self._save_timer.start()
+
+    def _flush_save(self):
+        self.note["text"] = self.editor.toPlainText()
+        self.note["width"] = self.width()
+        self.note["height"] = self.height()
+        save_note(self.note)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._schedule_save()
+
+    def closeEvent(self, event):
+        if self.note["id"] in list_note_ids():
+            self._flush_save()
+        remove_pid(self.note["id"])
+        super().closeEvent(event)
+
+
+def run_note(note):
+    write_pid(note["id"])
+    app = QApplication(sys.argv)
+    app.setApplicationName("sticky-note")
+    app.setDesktopFileName("sticky-note")
+    win = StickyNoteWindow(note)
+    win.show()
+    sys.exit(app.exec())
+
+
+def main():
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "new"
+
+    if cmd == "new":
+        color = sys.argv[2] if len(sys.argv) > 2 else None
+        note = create_note(color)
+        run_note(note)
+
+    elif cmd == "open" and len(sys.argv) > 2:
+        nid = sys.argv[2]
+        if is_note_running(nid):
+            return
+        note = load_note(nid)
+        if not note:
+            note = create_note()
+        run_note(note)
+
+    elif cmd == "restore":
+        ids = list_note_ids()
+        if not ids:
+            note = create_note()
+            run_note(note)
+            return
+        launched = 0
+        for nid in ids:
+            if not is_note_running(nid):
+                subprocess.Popen(
+                    [sys.executable, os.path.abspath(__file__), "open", nid],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                launched += 1
+        if launched == 0:
+            # All saved notes are already open; spawn a fresh one!
+            note = create_note()
+            run_note(note)
+    else:
+        print("Usage: sticky-notes {new [color]|restore|open <id>}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

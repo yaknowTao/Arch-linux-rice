@@ -1,0 +1,21 @@
+{
+  "wallpaper": "/home/melancholic/Downloads/wallpapers/wallpaper1.jpg",
+  "bgSolid": "#14100d",
+  "bg": "#e814100d",
+  "barBg": "#dd110d0b",
+  "cardBg": "#eb1d1713",
+  "surface": "#2a211c",
+  "surfaceHover": "#3b2f28",
+  "border": "#77f5965d",
+  "borderDim": "#453830",
+  "accent": "#f5965d",
+  "cyan": "#f5965d",
+  "nothingRed": "#0ef5dd",
+  "red": "#0ef5dd",
+  "purple": "#c163eb",
+  "green": "#9ece6a",
+  "yellow": "#f5b041",
+  "fg": "#f5e9e1",
+  "fgDim": "#ad9a8e",
+  "fgMuted": "#70625a"
+}

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# gsr-control: Clean Start / Pause / Resume / Stop & Save controller for gpu-screen-recorder
+STATE_DIR="$HOME/.cache/gsr-widget"
+PID_FILE="$STATE_DIR/gsr.pid"
+OUT_FILE="$STATE_DIR/gsr.out"
+PAUSED_FILE="$STATE_DIR/gsr.paused"
+VID_DIR="$HOME/Videos"
+mkdir -p "$STATE_DIR" "$VID_DIR"
+
+is_running() {
+    [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+case "${1:-status}" in
+    start)
+        if is_running; then
+            echo "ALREADY_RUNNING"
+            exit 0
+        fi
+        AUDIO_MODE="${2:-sys}"
+        MON=$(gpu-screen-recorder --list-monitors 2>/dev/null | head -n1 | cut -d'|' -f1)
+        MON="${MON:-eDP-1}"
+        TS=$(date '+%Y-%m-%d_%H-%M-%S')
+        OUT="$VID_DIR/Video_${TS}.mp4"
+
+        ARGS=(-w "$MON" -f 60 -fm cfr -c mp4 -q very_high -cursor yes -o "$OUT")
+        if [ "$AUDIO_MODE" = "sys" ]; then
+            ARGS+=(-a "default_output")
+        elif [ "$AUDIO_MODE" = "both" ]; then
+            ARGS+=(-a "default_output|default_input")
+        fi
+
+        rm -f "$PAUSED_FILE"
+        echo "$OUT" > "$OUT_FILE"
+        nohup gpu-screen-recorder "${ARGS[@]}" >/tmp/gsr-widget.log 2>&1 </dev/null &
+        PID=$!
+        echo "$PID" > "$PID_FILE"
+        sleep 0.35
+        if kill -0 "$PID" 2>/dev/null; then
+            echo "RECORDING:$(basename "$OUT")"
+        else
+            rm -f "$PID_FILE" "$PAUSED_FILE"
+            echo "ERROR:$(tail -n 2 /tmp/gsr-widget.log | tr '\n' ' ')"
+            exit 1
+        fi
+        ;;
+    pause)
+        if ! is_running; then
+            echo "IDLE"
+            exit 0
+        fi
+        PID=$(cat "$PID_FILE")
+        kill -USR2 "$PID" 2>/dev/null || true
+        if [ -f "$PAUSED_FILE" ]; then
+            rm -f "$PAUSED_FILE"
+            echo "RECORDING"
+        else
+            touch "$PAUSED_FILE"
+            echo "PAUSED"
+        fi
+        ;;
+    stop)
+        if ! is_running; then
+            rm -f "$PID_FILE" "$PAUSED_FILE"
+            echo "IDLE"
+            exit 0
+        fi
+        PID=$(cat "$PID_FILE")
+        OUT=$(cat "$OUT_FILE" 2>/dev/null || echo "")
+        kill -INT "$PID" 2>/dev/null || true
+        for _ in $(seq 1 30); do
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 0.1
+        done
+        rm -f "$PID_FILE" "$PAUSED_FILE"
+        if [ -n "$OUT" ] && [ -f "$OUT" ]; then
+            BN=$(basename "$OUT")
+            notify-send -a "GPU RECORDER" "RECORDING SAVED" "Saved to ~/Videos/$BN" 2>/dev/null || true
+            echo "SAVED:$BN"
+        else
+            echo "STOPPED"
+        fi
+        ;;
+    status)
+        if is_running; then
+            if [ -f "$PAUSED_FILE" ]; then echo "PAUSED"; else echo "RECORDING"; fi
+        else
+            rm -f "$PID_FILE" "$PAUSED_FILE"
+            echo "IDLE"
+        fi
+        ;;
+    *)
+        echo "Usage: gsr-control {start [sys|both|mute]|pause|stop|status}" >&2
+        exit 1
+        ;;
+esac

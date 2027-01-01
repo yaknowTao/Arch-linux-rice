@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Plays pre-baked transparent ASCII Spike + smoke frames cleanly inside Neovim dashboard."""
+import os
+import signal
+import sys
+import time
+
+CACHE = os.path.expanduser("~/.cache/nvim-spike-ascii.frames")
+
+
+def cleanup(*_):
+    sys.stdout.write("\033[?25h\033[0m")
+    sys.stdout.flush()
+    sys.exit(0)
+
+
+def main():
+    signal.signal(signal.SIGINT, cleanup)
+    signal.signal(signal.SIGTERM, cleanup)
+
+    if not os.path.isfile(CACHE):
+        sys.exit(0)
+
+    with open(CACHE, "r", encoding="utf-8") as f:
+        frames = f.read().split("\x1e")
+
+    if not frames:
+        sys.exit(0)
+
+    sys.stdout.write("\033[?25l\033[2J")
+    sys.stdout.flush()
+
+    idx = 0
+    n = len(frames)
+    try:
+        while True:
+            sys.stdout.write("\033[H" + frames[idx])
+            sys.stdout.flush()
+            idx = (idx + 1) % n
+            time.sleep(0.10)
+    except (KeyboardInterrupt, BrokenPipeError):
+        cleanup()
+
+
+if __name__ == "__main__":
+    main()

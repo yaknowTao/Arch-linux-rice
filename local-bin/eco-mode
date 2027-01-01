@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# eco-mode: Real Battery Saver for Hyprland + Quickshell (disables GPU blur, shadows,
+# transparency, animations, animated cursor, idle Bluetooth, dims display, slows polling,
+# and restores EVERY setting back cleanly when turned off).
+
+STATE_FILE="$HOME/.cache/eco-mode.state"
+LUA_FILE="$HOME/.config/hypr/modules/eco_state.lua"
+mkdir -p "$HOME/.cache" "$(dirname "$LUA_FILE")"
+
+is_on() {
+    [ -f "$STATE_FILE" ] && grep -q '^ECO=1$' "$STATE_FILE"
+}
+
+turn_on() {
+    # Save current brightness & BT state before dimming/turning off
+    CUR_BRI=$(brightnessctl -m 2>/dev/null | cut -d, -f4 | tr -d '%')
+    CUR_BRI=${CUR_BRI:-60}
+    BT_PWR=$(bluetoothctl show 2>/dev/null | awk '/Powered:/ {print $2; exit}')
+    BT_CONN=$(bluetoothctl devices Connected 2>/dev/null | head -n1)
+    BT_WAS_TURNED_OFF=0
+
+    # Turn off Bluetooth ONLY if powered on and no device is actively connected
+    if [ "$BT_PWR" = "yes" ] && [ -z "$BT_CONN" ]; then
+        bluetoothctl power off >/dev/null 2>&1 || true
+        BT_WAS_TURNED_OFF=1
+    fi
+
+    cat > "$STATE_FILE" << EOF
+ECO=1
+PREV_BRI=$CUR_BRI
+BT_OFF=$BT_WAS_TURNED_OFF
+EOF
+
+    # Disable blur, shadows, transparency, and animations in Hyprland
+    cat > "$LUA_FILE" << 'EOF'
+-- Auto-managed by eco-mode
+return { eco = true }
+EOF
+
+    hyprctl reload >/dev/null 2>&1 || true
+    # Static lightweight cursor -> lets eDP-1 panel enter deep PSR sleep!
+    hyprctl setcursor Adwaita 24 >/dev/null 2>&1 || true
+
+    # Gently dim screen to 35% if currently brighter (screen backlight is #1 battery draw)
+    if [ "$CUR_BRI" -gt 35 ] 2>/dev/null; then
+        brightnessctl set 35% >/dev/null 2>&1 || true
+    fi
+
+    echo "ON"
+}
+
+turn_off() {
+    PREV_BRI=""
+    BT_OFF=0
+    if [ -f "$STATE_FILE" ]; then
+        # shellcheck disable=SC1090
+        source "$STATE_FILE"
+    fi
+
+    cat > "$STATE_FILE" << 'EOF'
+ECO=0
+EOF
+
+    # Restore full Cyberpunk frosted glass, blur, shadows, and smooth animations
+    cat > "$LUA_FILE" << 'EOF'
+-- Auto-managed by eco-mode
+return { eco = false }
+EOF
+
+    hyprctl reload >/dev/null 2>&1 || true
+    # Restore High-Clarity 88px ASCII Blade Runner 2049 Joi cursor!
+    hyprctl setcursor blade-runner-joi 88 >/dev/null 2>&1 || true
+
+    # Restore saved brightness
+    if [ -n "$PREV_BRI" ] && [ "$PREV_BRI" -ge 5 ] 2>/dev/null; then
+        brightnessctl set "${PREV_BRI}%" >/dev/null 2>&1 || true
+    fi
+
+    # Restore Bluetooth if ECO turned it off
+    if [ "$BT_OFF" = "1" ]; then
+        bluetoothctl power on >/dev/null 2>&1 || true
+    fi
+
+    echo "OFF"
+}
+
+case "${1:-status}" in
+    on)     turn_on ;;
+    off)    turn_off ;;
+    toggle) if is_on; then turn_off; else turn_on; fi ;;
+    status) if is_on; then echo "ON"; else echo "OFF"; fi ;;
+    *)      echo "Usage: eco-mode {on|off|toggle|status}" >&2; exit 1 ;;
+esac

@@ -1,0 +1,37 @@
+# ── Peaclock: Cyberpunk + Nothing Phone OS Theme ──
+
+# Layout
+block 2 1
+padding 2 1
+margin 2 1
+ratio 2 1
+date-padding 1
+
+# Mode & View (press 'm' in peaclock to switch clock / timer / stopwatch, 'v' for digital / binary / ascii)
+mode clock
+view digital
+date '%a  %d %b  %Y'
+set hour-24 on
+set seconds on
+set date on
+set auto-size on
+set auto-ratio on
+
+# Pomodoro 25m timer preset (press 't' or launch with: peaclock --mode timer)
+timer 25m:0s
+timer-exec 'notify-send -a "PEACLOCK" "FOCUS SESSION COMPLETE" "Great work! Take a 5-minute break."'
+
+# Cyberpunk + Nothing OS Colors (transparent frosted Alacritty background)
+fill ''
+style background clear
+style active-fg clear
+style inactive-fg clear
+style colon-fg clear
+style active-bg #f5965d
+style inactive-bg #2a211c
+style colon-bg #0ef5dd
+style date #ad9a8e
+style text #f5e9e1
+style prompt #0ef5dd
+style success #9ece6a
+style error #ff2a55

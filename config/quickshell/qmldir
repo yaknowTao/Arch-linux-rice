@@ -1,0 +1,8 @@
+singleton Theme 1.0 Theme.qml
+SysState 1.0 SysState.qml
+TopBar 1.0 TopBar.qml
+Sidebar 1.0 Sidebar.qml
+CalendarPopup 1.0 CalendarPopup.qml
+WallpaperSwitcher 1.0 WallpaperSwitcher.qml
+NotificationToasts 1.0 NotificationToasts.qml
+BatteryGlyphHUD 1.0 BatteryGlyphHUD.qml

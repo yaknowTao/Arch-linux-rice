@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""
+anime-gif: Play any GIF as crisp Braille / ASCII art in Alacritty (or any terminal),
+with a built-in cute animated chibi neko when no GIF is provided.
+
+Usage:
+  anime-gif                          # Plays first GIF in ~/.config/anime-gifs/ or built-in chibi neko
+  anime-gif path/to/anime.gif        # Plays your GIF in monochrome Braille (like the video)
+  anime-gif path/to/anime.gif --color   # Full-color Unicode block animation
+  anime-gif path/to/anime.gif --ascii   # Classic ASCII art animation
+  anime-gif --demo --say "keep coding!" # Built-in chibi neko with speech bubble
+"""
+
+import argparse
+import glob
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+# Cute animated chibi neko frames (Tokyo Night cyan/lavender vibe)
+FRAMES = [
+    [
+        r"          /\_____/\          ",
+        r"         /  o   o  \         ",
+        r"        ( ==  ^  == )        ",
+        r"         )         (         ",
+        r"        (           )        ",
+        r"       ( (  )   (  ) )       ",
+        r"      (__(__)___(__)__)      ",
+    ],
+    [
+        r"          /\_____/\          ",
+        r"         /  >   <  \   ♪     ",
+        r"        ( ==  ω  == )        ",
+        r"        /)         (\        ",
+        r"       / (         ) \       ",
+        r"         (  )   (  )         ",
+        r"        (__)     (__)        ",
+    ],
+    [
+        r"     ♫    /\_____/\          ",
+        r"         /  ^   ^  \         ",
+        r"        ( ==  ▽  == )        ",
+        r"         )         (         ",
+        r"       ~(  (     )  )~       ",
+        r"          ( )   ( )          ",
+        r"         (__)   (__)         ",
+    ],
+    [
+        r"          /\_____/\    ♪     ",
+        r"         /  •   •  \         ",
+        r"        ( ==  ω  == )        ",
+        r"        /)         (\        ",
+        r"       / (         ) \       ",
+        r"         (  )   (  )         ",
+        r"        (__)     (__)        ",
+    ],
+]
+
+BLUE = "\033[38;2;122;162;247m"
+CYAN = "\033[38;2;125;207;255m"
+PURPLE = "\033[38;2;187;154;247m"
+DIM = "\033[38;2;121;130;169m"
+RESET = "\033[0m"
+HIDE_CURSOR = "\033[?25l"
+SHOW_CURSOR = "\033[?25h"
+CLEAR = "\033[2J\033[H"
+
+
+def cleanup(*_):
+    sys.stdout.write(SHOW_CURSOR + RESET + "\n")
+    sys.stdout.flush()
+    sys.exit(0)
+
+
+def play_chafa(gif_path: str, mode: str, size: str | None):
+    if not shutil.which("chafa"):
+        print("Error: chafa is not installed. Run: sudo pacman -S chafa", file=sys.stderr)
+        sys.exit(1)
+
+    cols, rows = shutil.get_terminal_size((80, 24))
+    target_size = size or f"{max(20, cols - 4)}x{max(12, rows - 2)}"
+
+    cmd = ["chafa", "--animate", "on", "--size", target_size]
+    if mode == "braille":
+        cmd += ["--symbols", "braille", "--fg-only", "--colors", "none"]
+    elif mode == "ascii":
+        cmd += ["--symbols", "ascii", "--colors", "none"]
+    else:
+        cmd += ["--symbols", "block+border+space", "--colors", "full"]
+
+    cmd.append(gif_path)
+
+    sys.stdout.write(HIDE_CURSOR + CLEAR)
+    if mode in ("braille", "ascii"):
+        sys.stdout.write(BLUE)
+    sys.stdout.flush()
+
+    try:
+        while True:
+            proc = subprocess.run(cmd)
+            if proc.returncode != 0:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        cleanup()
+
+
+def play_demo(say: str | None):
+    sys.stdout.write(HIDE_CURSOR)
+    sys.stdout.flush()
+    idx = 0
+    bubble_lines = []
+    if say:
+        pad = f" {say} "
+        border = "-" * len(pad)
+        bubble_lines = [
+            f"  .{border}.",
+            f"< |{pad}|",
+            f"  '{border}'",
+        ]
+
+    try:
+        while True:
+            cols, rows = shutil.get_terminal_size((80, 24))
+            frame = FRAMES[idx % len(FRAMES)]
+            art_w = len(frame[0])
+            total_w = art_w + (len(bubble_lines[0]) + 2 if bubble_lines else 0)
+            left_pad = max(0, (cols - total_w) // 2)
+            top_pad = max(1, (rows - len(frame)) // 2)
+
+            out = [CLEAR, "\n" * top_pad]
+            for i, line in enumerate(frame):
+                b = ""
+                if bubble_lines and 1 <= i <= 3:
+                    b = f"  {CYAN}{bubble_lines[i - 1]}{RESET}"
+                color = PURPLE if idx % 2 == 0 else BLUE
+                out.append(" " * left_pad + color + line + RESET + b + "\n")
+
+            hint = "drop any .gif into ~/.config/anime-gifs/  •  Ctrl+C to exit"
+            hint_pad = max(0, (cols - len(hint)) // 2)
+            out.append("\n" + " " * hint_pad + DIM + hint + RESET)
+
+            sys.stdout.write("".join(out))
+            sys.stdout.flush()
+            idx += 1
+            time.sleep(0.32)
+    except KeyboardInterrupt:
+        cleanup()
+
+
+def main():
+    signal.signal(signal.SIGINT, cleanup)
+    signal.signal(signal.SIGTERM, cleanup)
+
+    parser = argparse.ArgumentParser(description="Animated Braille/ASCII anime GIF viewer for terminal")
+    parser.add_argument("gif", nargs="?", help="Path to a .gif file")
+    parser.add_argument("--color", action="store_true", help="Use full-color Unicode blocks")
+    parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters")
+    parser.add_argument("--size", help="Override size like 50x25")
+    parser.add_argument("--demo", action="store_true", help="Play built-in chibi neko animation")
+    parser.add_argument("--say", help="Optional speech bubble text for --demo")
+    args = parser.parse_args()
+
+    mode = "color" if args.color else ("ascii" if args.ascii else "braille")
+
+    gif_path = args.gif
+    if not gif_path and not args.demo:
+        gif_dir = os.path.expanduser("~/.config/anime-gifs")
+        os.makedirs(gif_dir, exist_ok=True)
+        gifs = sorted(glob.glob(os.path.join(gif_dir, "*.gif")))
+        if gifs:
+            gif_path = gifs[0]
+
+    if gif_path and os.path.isfile(gif_path):
+        play_chafa(gif_path, mode, args.size)
+    else:
+        play_demo(args.say)
+
+
+if __name__ == "__main__":
+    main()
